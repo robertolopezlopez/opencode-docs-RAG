@@ -1,3 +1,4 @@
+import http
 import json
 import re
 import sys
@@ -6,15 +7,9 @@ import numpy as np
 import requests
 
 
-URLS = [
-  "https://opencode.ai/docs/config",
-         "https://opencode.ai/docs/permissions",                   
-         "https://opencode.ai/docs/mcp-servers", 
-     ]
+URLS = []
+DOC_LIST_ADDRESS = "https://opencode.ai/docs/llms.txt"
 
-
-model = TextEmbedding("sentence-transformers/all-MiniLM-L6-v2")
-vectors = []
 
 def fetch_chunks(pages: list[str]) -> list[str]:
   chunks = []
@@ -30,16 +25,29 @@ def fetch_chunks(pages: list[str]) -> list[str]:
   return chunks
 
 
+def get_urls():
+  global URLS
+  if not URLS:
+    response = requests.get(DOC_LIST_ADDRESS, timeout=10)
+    response.raise_for_status()
+    URLS = re.findall(r"\((https://opencode\.ai/docs[^)\s]*)\)", response.text)
+  return URLS
+
+
 def build():
-  chunks = fetch_chunks(URLS)
+  chunks = fetch_chunks(get_urls())
+  model = TextEmbedding("sentence-transformers/all-MiniLM-L6-v2")
 
   vectors = np.array(list(model.embed([c["text"] for c in chunks])))
+  assert len(chunks) == len(vectors)
 
   vectors = vectors / np.linalg.norm(vectors, axis=1, keepdims=True)
 
   np.savez("opencode.npz", vecs=vectors, meta=json.dumps(chunks))
+  print(f"indexed {len(chunks)} chunks")
 
 def search(q: str):
+  model = TextEmbedding("sentence-transformers/all-MiniLM-L6-v2")
   data = np.load("opencode.npz")
   vecs = data['vecs']
   chunks = json.loads(data['meta'].item())
