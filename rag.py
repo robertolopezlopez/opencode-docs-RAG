@@ -2,62 +2,89 @@ import http
 import json
 import re
 import sys
+from typing import Any
 from fastembed import TextEmbedding
-import numpy as np
+import numpy
 import requests
 
 
-URLS = []
 DOC_LIST_ADDRESS = "https://opencode.ai/docs/llms.txt"
 
 
-def fetch_chunks(pages: list[str]) -> list[str]:
+def split_chunks(pattern: re.Pattern[str], text: str, extra: dict) -> list[Any]:
+  sections = re.split(pattern, text, flags=re.M)[1:]
   chunks = []
-  for p in pages:
-    response = requests.get(f"{p}.md", timeout=10)
+  i = 0
+  while i < len(sections):
+    # heading of the current section; re.split already removed '## '
+    section_name = sections[i].split("\n", 1)[0]
+    section_text = sections[i]
+    
+    i += 1
+    # skip chunks too short and too long
+    # if not 80 <= len(section_text) < 1400:
+    #   continue
+    section_text = f"""
+{extra["page_name"]}
+{section_name}
+
+{section_text}
+"""
+    chunks.append({"text": section_text, "section_name": section_name} | extra)
+  return chunks
+
+
+def fetch_chunks(pages: list[Any]) -> list[str]:
+  chunks = []
+  for page_name, page_url in pages:
+    response = requests.get(f"{page_url}.md", timeout=10)
     if response.status_code != 200:
       continue
   
     content = response.text
-    sections = re.split(r"^## ", content, flags=re.M)[1:]
-    for s in sections:
-      chunks.append({"url": p, "text": s})
+    page_data = {"url": page_url, "page_name": page_name}
+    sections = split_chunks(r"^## ", content, page_data)
+    for section in sections:
+      sub_sections = split_chunks(r"^### ", section["text"], page_data)
+      sub_sections = filter(lambda s: 80 <= len(s) < 1400, sections)
+      chunks.extend(sub_sections)
+    sections = filter(lambda s: 80 <= len(s) < 1400, sections)
+    chunks.extend(sections)
   return chunks
 
 
-def get_urls():
-  global URLS
-  if not URLS:
-    response = requests.get(DOC_LIST_ADDRESS, timeout=10)
-    response.raise_for_status()
-    URLS = re.findall(r"\((https://opencode\.ai/docs[^)\s]*)\)", response.text)
-  return URLS
+def get_urls() -> list[Any]:
+  response = requests.get(DOC_LIST_ADDRESS, timeout=10)
+  response.raise_for_status()
+  return re.findall(r"\[([^\]]*)\]\((https://opencode\.ai/docs[^)\s]*)\)", response.text)
 
 
 def build():
   chunks = fetch_chunks(get_urls())
   model = TextEmbedding("sentence-transformers/all-MiniLM-L6-v2")
 
-  vectors = np.array(list(model.embed([c["text"] for c in chunks])))
+  vectors = numpy.array(list(model.embed([c["text"] for c in chunks])))
   assert len(chunks) == len(vectors)
 
-  vectors = vectors / np.linalg.norm(vectors, axis=1, keepdims=True)
+  vectors = vectors / numpy.linalg.norm(vectors, axis=1, keepdims=True)
 
-  np.savez("opencode.npz", vecs=vectors, meta=json.dumps(chunks))
+  numpy.savez("opencode.npz", vecs=vectors, meta=json.dumps(chunks))
   print(f"indexed {len(chunks)} chunks")
 
 def search(q: str):
   model = TextEmbedding("sentence-transformers/all-MiniLM-L6-v2")
-  data = np.load("opencode.npz")
+  data = numpy.load("opencode.npz")
   vecs = data['vecs']
   chunks = json.loads(data['meta'].item())
-  query_vectors = np.asarray(list(model.query_embed([q]))[0], dtype=np.float32)
-  query_vectors = query_vectors / np.linalg.norm(query_vectors)
+  query_vectors = numpy.asarray(list(model.query_embed([q]))[0], dtype=numpy.float32)
+  query_vectors = query_vectors / numpy.linalg.norm(query_vectors)
   scores = vecs @ query_vectors
   order = scores.argsort()[::-1][:3]
   for i in order:
-    print(f"\n\n{scores[i]} {chunks[i]['url']}")
-    print(chunks[i]["text"][:100])
+    print(f"{scores[i]} | {chunks[i]['url']} | {chunks[i]['page_name']} | {chunks[i]['section_name']}")
+    print(chunks[i]["text"])
+    if i != order[-1]:
+      print("\n\n-------------------------------------\n\n")
 
 if len(sys.argv) <= 1:
   exit(1)
