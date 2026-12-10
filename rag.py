@@ -4,6 +4,7 @@ import re
 import sys
 from typing import Any
 from fastembed import TextEmbedding
+from http import HTTPStatus
 import numpy
 import requests
 
@@ -17,13 +18,10 @@ def split_chunks(pattern: re.Pattern[str], text: str, extra: dict) -> list[Any]:
   i = 0
   while i < len(sections):
     # heading of the current section; re.split already removed '## '
-    section_name = sections[i].split("\n", 1)[0]
     section_text = sections[i]
+    section_name = section_text.split("\n", 1)[0]
     
     i += 1
-    # skip chunks too short and too long
-    # if not 80 <= len(section_text) < 1400:
-    #   continue
     section_text = f"""
 {extra["page_name"]}
 {section_name}
@@ -38,7 +36,7 @@ def fetch_chunks(pages: list[Any]) -> list[str]:
   chunks = []
   for page_name, page_url in pages:
     response = requests.get(f"{page_url}.md", timeout=10)
-    if response.status_code != 200:
+    if response.status_code != HTTPStatus.OK:
       continue
   
     content = response.text
@@ -46,9 +44,9 @@ def fetch_chunks(pages: list[Any]) -> list[str]:
     sections = split_chunks(r"^## ", content, page_data)
     for section in sections:
       sub_sections = split_chunks(r"^### ", section["text"], page_data)
-      sub_sections = filter(lambda s: 80 <= len(s) < 1400, sections)
+      sub_sections = filter(lambda s: 80 <= len(s["text"]) < 1400, sub_sections)
       chunks.extend(sub_sections)
-    sections = filter(lambda s: 80 <= len(s) < 1400, sections)
+    sections = filter(lambda s: 80 <= len(s["text"]) < 1400, sections)
     chunks.extend(sections)
   return chunks
 
