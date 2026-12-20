@@ -1,4 +1,5 @@
 # small rag
+[![CI](https://github.com/robertolopezlopez/opencode-docs-rag/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/robertolopezlopez/opencode-docs-rag/actions/workflows/ci.yml)
 
 this tiny rag is a demo on some opencode documents
 
