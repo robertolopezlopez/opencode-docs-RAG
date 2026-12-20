@@ -96,6 +96,7 @@ def build():
 
     vectors = vectors / numpy.linalg.norm(vectors, axis=1, keepdims=True)
 
+    vectors = numpy.round(vectors * 127).astype(numpy.int8)
     numpy.savez("opencode.npz", vecs=vectors, meta=json.dumps(chunks))
     print(f"indexed {len(chunks)} chunks")
 
@@ -107,7 +108,8 @@ def search(q: str):
     chunks = json.loads(data["meta"].item())
     query_vectors = numpy.asarray(list(model.query_embed([q]))[0], dtype=numpy.float32)
     query_vectors = query_vectors / numpy.linalg.norm(query_vectors)
-    scores = vecs @ query_vectors
+    query_vectors_i8 = numpy.round(query_vectors * 127).astype(numpy.int8)
+    scores = (vecs.astype(numpy.int32) @ query_vectors_i8.astype(numpy.int32)) / 127**2
     order = scores.argsort()[::-1][:3]
     for i in order:
         print(

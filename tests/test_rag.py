@@ -72,7 +72,9 @@ def test_build_normalizes_and_saves_index(tmp_path, monkeypatch):
     data = numpy.load(tmp_path / "opencode.npz")
     vecs = data["vecs"]
     assert vecs.shape == (2, 3)
-    assert numpy.allclose(numpy.linalg.norm(vecs, axis=1), 1.0)
+    assert vecs.dtype == numpy.int8
+    assert numpy.allclose(vecs.tolist(), [[76, 102, 0], [76, 102, 0]])
+    assert numpy.allclose(numpy.linalg.norm(vecs / 127.0, axis=1), 1.0, atol=0.01)
     meta = json.loads(data["meta"].item())
     assert [m["text"] for m in meta] == ["one", "two"]
 
@@ -87,7 +89,10 @@ def test_search_ranks_by_similarity(tmp_path, monkeypatch, capsys):
     ]
     numpy.savez(
         tmp_path / "opencode.npz",
-        vecs=numpy.array([[0.0, 1.0, 0.0], [1.0, 0.0, 0.0], [0.7, 0.7, 0.0]]),
+        vecs=numpy.array(
+            [[0.0, 127.0, 0.0], [127.0, 0.0, 0.0], [90.0, 90.0, 0.0]],
+            dtype=numpy.int8,
+        ),
         meta=json.dumps(chunks),
     )
 
