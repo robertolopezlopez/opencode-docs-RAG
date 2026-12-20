@@ -118,11 +118,13 @@ def search(q: str):
             print("\n\n-------------------------------------\n\n")
 
 
-if len(sys.argv) <= 1:
-    exit(1)
+if __name__ == "__main__":
+    if len(sys.argv) <= 1:
+        exit(1)
 
-if sys.argv[1] == "build":
-    build()
-    exit(0)
+    if sys.argv[1] == "build":
+        build()
+        exit(0)
 
-search(sys.argv[1])
+    search(sys.argv[1])
+
