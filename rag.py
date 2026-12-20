@@ -1,8 +1,6 @@
-import http
 import json
 import re
 import sys
-from datetime import datetime, timedelta
 from typing import Any
 from fastembed import TextEmbedding
 from http import HTTPStatus
@@ -13,20 +11,18 @@ from requests import exceptions as rex
 DOC_LIST_ADDRESS = "https://opencode.ai/docs/llms.txt"
 
 
-def split_chunks(pattern: re.Pattern[str], text: str, extra: dict) -> list[Any]:
+def _split_chunks(pattern: re.Pattern[str], text: str, extra: dict) -> list[dict]:
     sections = re.split(pattern, text, flags=re.M)[1:]
     chunks = []
     i = 0
     while i < len(sections):
-        # heading of the current section; re.split already removed '## '
+        # re.split removed only the marker, so the heading is the first line
         section_text = sections[i]
         section_name = section_text.split("\n", 1)[0]
 
         i += 1
         section_text = f"""
 {extra["page_name"]}
-{section_name}
-
 {section_text}
 """
         chunks.append({"text": section_text, "section_name": section_name} | extra)
@@ -34,6 +30,7 @@ def split_chunks(pattern: re.Pattern[str], text: str, extra: dict) -> list[Any]:
 
 
 def _retry_request(page_name: str, page_url: str) -> requests.Response:
+    response = None
     for _ in range(3):
         try:
             response = requests.get(f"{page_url}.md", timeout=10)
@@ -42,20 +39,24 @@ def _retry_request(page_name: str, page_url: str) -> requests.Response:
             continue
         if response.status_code == HTTPStatus.OK:
             return response
-    raise rex.RetryError(
-        f"skipping {page_name} ({page_url}.md) {response.status_code} after 3 retries"
-    )
+        if 300 <= response.status_code < 500:
+            break
+    msg = f"skipping {page_name} ({page_url}.md) {response.status_code if response is not None else ''}"
+    if response is None or not 300 <= response.status_code < 500:
+        msg += " after 3 retries"
+    raise rex.RetryError(msg)
 
 
-def fetch_chunks(pages: list[Any]) -> list[str]:
+def _fetch_chunks(pages: list[Any]) -> list[dict]:
     chunks = []
     processed = 0
+    filter_condition = lambda s: 80 <= len(s["text"]) < 1400
     for page_name, page_url in pages:
         try:
             response = _retry_request(page_name, page_url)
-        except rex.RetryError:
+        except rex.RetryError as e:
             print(
-                f"WARN: skipping {page_name} ({page_url}.md) {response.status_code} after 3 retries",
+                f"WARN: {e}",
                 file=sys.stderr,
             )
             continue
@@ -63,18 +64,22 @@ def fetch_chunks(pages: list[Any]) -> list[str]:
 
         content = response.text
         page_data = {"url": page_url, "page_name": page_name}
-        sections = split_chunks(r"^## ", content, page_data)
-        filter_condition = lambda s: 80 <= len(s["text"]) < 1400
+        sections = _split_chunks(r"^## ", content, page_data)
+        for section in sections:
+            text = section["text"]
+
+            sub_sections = _split_chunks(r"^### ", text, page_data)
+            sub_sections = [s for s in sub_sections if filter_condition(s)]
+            chunks.extend(sub_sections)
         sections = [s for s in sections if filter_condition(s)]
         chunks += sections
-        for section in sections:
-            sub_sections = split_chunks(r"^### ", section["text"], page_data)
-            chunks.extend(list(sub_sections))
-    print(f"processed {processed} pages")
+    print(f"INFO: processed {processed} pages")
+    if len(pages) != processed:
+        print(f"WARN: some pages were not processed")
     return chunks
 
 
-def get_urls() -> list[Any]:
+def _get_urls() -> list[Any]:
     response = requests.get(DOC_LIST_ADDRESS, timeout=10)
     response.raise_for_status()
     return re.findall(
@@ -83,7 +88,7 @@ def get_urls() -> list[Any]:
 
 
 def build():
-    chunks = fetch_chunks(get_urls())
+    chunks = _fetch_chunks(_get_urls())
     model = TextEmbedding("sentence-transformers/all-MiniLM-L6-v2")
 
     vectors = numpy.array(list(model.embed([c["text"] for c in chunks])))
