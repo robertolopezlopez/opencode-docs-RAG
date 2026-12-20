@@ -11,3 +11,4 @@ wheels/
 
 # storage
 *.npz
+!tests/**/*.npz
